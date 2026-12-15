@@ -182,78 +182,168 @@ async function fetchTranscriptFromYouTubeTab(videoId) {
     return state.transcripts.get(videoId);
   }
 
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) return null;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) {
+    throw new Error("No active YouTube tab found.");
+  }
 
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      args: [videoId],
-      func: async (targetVideoId) => {
-        try {
-          let tracks = null;
-          const player = document.getElementById("movie_player");
-          const playerResponse = player && typeof player.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
-          if (playerResponse?.videoDetails?.videoId === targetVideoId) {
-            tracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: "MAIN",
+    args: [videoId],
+    func: async (targetVideoId) => {
+      function extractJsonArrayAfterKey(text, key) {
+        const idx = text.indexOf(key);
+        if (idx === -1) return null;
+        const start = text.indexOf("[", idx + key.length);
+        if (start === -1) return null;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        for (let i = start; i < text.length; i++) {
+          const ch = text[i];
+          if (escaped) {
+            escaped = false;
+            continue;
           }
-
-          if (!tracks || !tracks.length) {
-            const html = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(targetVideoId)}`, {
-              credentials: "include",
-            }).then((r) => r.text());
-            const match = html.match(/"captionTracks":(\[.*?\])/);
-            if (match) {
-              tracks = JSON.parse(match[1]);
+          if (ch === "\\" && inString) {
+            escaped = true;
+            continue;
+          }
+          if (ch === '"') {
+            inString = !inString;
+            continue;
+          }
+          if (!inString) {
+            if (ch === "[") depth++;
+            else if (ch === "]") {
+              depth--;
+              if (depth === 0) {
+                return JSON.parse(text.slice(start, i + 1));
+              }
             }
           }
+        }
+        return null;
+      }
 
-          if (!tracks || !tracks.length) return null;
+      function findTranscriptParams(obj) {
+        if (!obj || typeof obj !== "object") return null;
+        if (obj.getTranscriptEndpoint?.params) return obj.getTranscriptEndpoint.params;
+        if (Array.isArray(obj)) {
+          for (const item of obj) {
+            const found = findTranscriptParams(item);
+            if (found) return found;
+          }
+        } else {
+          for (const val of Object.values(obj)) {
+            const found = findTranscriptParams(val);
+            if (found) return found;
+          }
+        }
+        return null;
+      }
 
+      async function parseTimedText(url) {
+        const res = await fetch(url, { credentials: "include" });
+        const raw = await res.text();
+        if (!raw || !raw.trim()) return null;
+
+        if (raw.trim().startsWith("{")) {
+          const data = JSON.parse(raw);
+          const parts = [];
+          for (const ev of data.events || []) {
+            if (!ev.segs) continue;
+            const line = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
+            if (line) parts.push(line);
+          }
+          return parts.join(" ").trim() || null;
+        }
+
+        const doc = new DOMParser().parseFromString(raw, "text/xml");
+        const nodes = Array.from(doc.querySelectorAll("text"));
+        const text = nodes
+          .map((n) => (n.textContent || "").replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .join(" ");
+        return text || null;
+      }
+
+      try {
+        // 1. Try YouTube's DOM transcript segments if already open
+        const domSegments = Array.from(document.querySelectorAll("ytd-transcript-segment-renderer .segment-text"));
+        if (domSegments.length > 0) {
+          const domText = domSegments.map((el) => el.textContent.trim()).filter(Boolean).join(" ");
+          if (domText) return { transcript: domText };
+        }
+
+        // 2. Try captionTracks from movie_player or page HTML
+        let tracks = null;
+        const player = document.getElementById("movie_player");
+        const playerResponse = player && typeof player.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
+        if (playerResponse?.videoDetails?.videoId === targetVideoId) {
+          tracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
+        }
+
+        if (!tracks || !tracks.length) {
+          const html = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(targetVideoId)}`, {
+            credentials: "include",
+          }).then((r) => r.text());
+          tracks = extractJsonArrayAfterKey(html, '"captionTracks":');
+        }
+
+        if (tracks && tracks.length) {
           const enManual = tracks.find((t) => t.languageCode?.startsWith("en") && t.kind !== "asr");
           const enAny = tracks.find((t) => t.languageCode?.startsWith("en"));
           const chosen = enManual || enAny || tracks[0];
-          if (!chosen?.baseUrl) return null;
-
-          const jsonUrl = chosen.baseUrl.includes("fmt=")
-            ? chosen.baseUrl
-            : `${chosen.baseUrl}&fmt=json3`;
-          const res = await fetch(jsonUrl);
-          const raw = await res.text();
-
-          if (raw.trim().startsWith("{")) {
-            const data = JSON.parse(raw);
-            const parts = [];
-            for (const ev of data.events || []) {
-              if (!ev.segs) continue;
-              const line = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
-              if (line) parts.push(line);
-            }
-            return parts.join(" ").trim() || null;
+          if (chosen?.baseUrl) {
+            const jsonUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
+            const text = (await parseTimedText(jsonUrl)) || (await parseTimedText(chosen.baseUrl));
+            if (text) return { transcript: text };
           }
-
-          const doc = new DOMParser().parseFromString(raw, "text/xml");
-          const nodes = Array.from(doc.querySelectorAll("text"));
-          const text = nodes
-            .map((n) => (n.textContent || "").replace(/\s+/g, " ").trim())
-            .filter(Boolean)
-            .join(" ");
-          return text || null;
-        } catch {
-          return null;
         }
-      },
-    });
 
-    const transcript = results?.[0]?.result || null;
-    if (transcript) {
-      state.transcripts.set(videoId, transcript);
-    }
-    return transcript;
-  } catch {
-    return null;
+        // 3. Fallback: YouTube's internal get_transcript endpoint
+        const appData = document.querySelector("ytd-app")?.data || window.ytInitialData;
+        const params = findTranscriptParams(appData);
+        const apiKey = window.ytcfg?.get?.("INNERTUBE_API_KEY");
+        const context = window.ytcfg?.get?.("INNERTUBE_CONTEXT");
+        if (params && apiKey && context) {
+          const trRes = await fetch(`https://www.youtube.com/youtubei/v1/get_transcript?key=${encodeURIComponent(apiKey)}`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ context, params }),
+          });
+          const trJson = await trRes.json();
+          const runs = [];
+          const walk = (node) => {
+            if (!node || typeof node !== "object") return;
+            if (node.transcriptSegmentRenderer?.snippet?.runs) {
+              runs.push(node.transcriptSegmentRenderer.snippet.runs.map((r) => r.text || "").join(""));
+              return;
+            }
+            if (Array.isArray(node)) node.forEach(walk);
+            else Object.values(node).forEach(walk);
+          };
+          walk(trJson);
+          const text = runs.join(" ").replace(/\s+/g, " ").trim();
+          if (text) return { transcript: text };
+        }
+
+        return { error: "No captions/transcript found on this YouTube video." };
+      } catch (err) {
+        return { error: err?.message || "Failed to extract transcript from YouTube tab." };
+      }
+    },
+  });
+
+  const payload = results?.[0]?.result;
+  if (!payload?.transcript) {
+    throw new Error(payload?.error || "Could not extract transcript from the active YouTube tab.");
   }
+  state.transcripts.set(videoId, payload.transcript);
+  return payload.transcript;
 }
 
 async function indexCurrentVideo() {
