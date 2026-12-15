@@ -5,7 +5,7 @@
 const DEFAULT_SETTINGS = {
   provider: "gemini",
   apiKey: "",
-  backendUrl: "http://127.0.0.1:8000",
+  backendUrl: "https://youtube-chatbot-fat2.onrender.com",
 };
 
 const state = {
