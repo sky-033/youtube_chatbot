@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube RAG Chatbot</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <h1>YouTube Chatbot</h1>
+            <p class="subtitle">LangChain RAG Assistant</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="clearBtn" class="icon-btn" title="Clear conversation" aria-label="Clear conversation">
+            Clear
+          </button>
+          <button id="settingsToggleBtn" class="icon-btn" title="Settings" aria-label="Toggle settings">
+            Settings
+          </button>
+        </div>
+      </header>
+
+      <section id="settingsPanel" class="settings-panel hidden" aria-label="Extension Settings">
+        <div class="field">
+          <label for="providerSelect">LLM Provider</label>
+          <select id="providerSelect">
+            <option value="gemini" selected>Google Gemini (3.5 Flash Lite)</option>
+            <option value="openai">OpenAI (GPT-4o-mini)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="apiKeyInput">API Key (optional if set in backend/.env)</label>
+          <input
+            id="apiKeyInput"
+            type="password"
+            placeholder="sk-... or AIza..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="field">
+          <label for="backendUrlInput">Backend URL</label>
+          <input id="backendUrlInput" type="url" value="http://127.0.0.1:8000" />
+        </div>
+        <div class="settings-footer">
+          <button id="saveSettingsBtn" class="primary-btn">Save Settings</button>
+          <span id="settingsSavedMsg" class="saved-msg hidden">Saved</span>
+        </div>
+      </section>
+
+      <section class="video-card" aria-live="polite">
+        <div class="video-meta">
+          <span id="statusBadge" class="badge badge-idle">Checking tab...</span>
+          <span id="providerBadge" class="badge badge-provider">openai</span>
+        </div>
+        <div id="videoTitle" class="video-title">Open a YouTube video to start chatting.</div>
+        <div class="video-actions">
+          <span id="videoIdLabel" class="video-id">No video detected</span>
+          <button id="indexBtn" class="secondary-btn" disabled>Index Video</button>
+        </div>
+      </section>
+
+      <section class="quick-prompts" aria-label="Suggested prompts">
+        <button class="chip" data-prompt="Summarize this video in 5 clear bullet points.">Summarize</button>
+        <button class="chip" data-prompt="What are the key takeaways and main concepts explained?">Key takeaways</button>
+        <button class="chip" data-prompt="List any tools, libraries, or steps mentioned in this video.">Tools & steps</button>
+      </section>
+
+      <main id="chatMessages" class="chat-messages" aria-live="polite">
+        <div class="empty-state">
+          <p>Ask any question about the current YouTube video.</p>
+          <p class="hint">The transcript is indexed into FAISS on your local FastAPI backend.</p>
+        </div>
+      </main>
+
+      <form id="chatForm" class="chat-form">
+        <textarea
+          id="questionInput"
+          rows="2"
+          placeholder="Ask something about this video..."
+          disabled
+        ></textarea>
+        <button id="sendBtn" type="submit" class="primary-btn send-btn" disabled>Send</button>
+      </form>
+    </div>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
