@@ -12,6 +12,7 @@ const state = {
   videoId: null,
   videoTitle: "",
   indexedVideos: new Set(),
+  transcripts: new Map(), // videoId -> transcript string
   chatHistory: [], // { role: "user" | "assistant", content: string }
   isLoading: false,
   settings: { ...DEFAULT_SETTINGS },
@@ -176,6 +177,85 @@ async function saveSettings() {
   setActiveVideo(state.videoId, state.videoTitle);
 }
 
+async function fetchTranscriptFromYouTubeTab(videoId) {
+  if (state.transcripts.has(videoId)) {
+    return state.transcripts.get(videoId);
+  }
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return null;
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      args: [videoId],
+      func: async (targetVideoId) => {
+        try {
+          let tracks = null;
+          const player = document.getElementById("movie_player");
+          const playerResponse = player && typeof player.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
+          if (playerResponse?.videoDetails?.videoId === targetVideoId) {
+            tracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
+          }
+
+          if (!tracks || !tracks.length) {
+            const html = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(targetVideoId)}`, {
+              credentials: "include",
+            }).then((r) => r.text());
+            const match = html.match(/"captionTracks":(\[.*?\])/);
+            if (match) {
+              tracks = JSON.parse(match[1]);
+            }
+          }
+
+          if (!tracks || !tracks.length) return null;
+
+          const enManual = tracks.find((t) => t.languageCode?.startsWith("en") && t.kind !== "asr");
+          const enAny = tracks.find((t) => t.languageCode?.startsWith("en"));
+          const chosen = enManual || enAny || tracks[0];
+          if (!chosen?.baseUrl) return null;
+
+          const jsonUrl = chosen.baseUrl.includes("fmt=")
+            ? chosen.baseUrl
+            : `${chosen.baseUrl}&fmt=json3`;
+          const res = await fetch(jsonUrl);
+          const raw = await res.text();
+
+          if (raw.trim().startsWith("{")) {
+            const data = JSON.parse(raw);
+            const parts = [];
+            for (const ev of data.events || []) {
+              if (!ev.segs) continue;
+              const line = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
+              if (line) parts.push(line);
+            }
+            return parts.join(" ").trim() || null;
+          }
+
+          const doc = new DOMParser().parseFromString(raw, "text/xml");
+          const nodes = Array.from(doc.querySelectorAll("text"));
+          const text = nodes
+            .map((n) => (n.textContent || "").replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .join(" ");
+          return text || null;
+        } catch {
+          return null;
+        }
+      },
+    });
+
+    const transcript = results?.[0]?.result || null;
+    if (transcript) {
+      state.transcripts.set(videoId, transcript);
+    }
+    return transcript;
+  } catch {
+    return null;
+  }
+}
+
 async function indexCurrentVideo() {
   if (!state.videoId || state.isLoading) return;
   state.isLoading = true;
@@ -183,6 +263,7 @@ async function indexCurrentVideo() {
   updateControls();
 
   try {
+    const transcript = await fetchTranscriptFromYouTubeTab(state.videoId);
     const res = await fetch(`${state.settings.backendUrl}/index`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -190,6 +271,7 @@ async function indexCurrentVideo() {
         video_id: state.videoId,
         provider: state.settings.provider,
         api_key: state.settings.apiKey || null,
+        transcript,
       }),
     });
     const data = await res.json();
@@ -219,6 +301,11 @@ async function sendQuestion(questionText) {
   updateControls();
 
   try {
+    const cacheKey = `${state.videoId}:${state.settings.provider}`;
+    const transcript = state.indexedVideos.has(cacheKey)
+      ? null
+      : await fetchTranscriptFromYouTubeTab(state.videoId);
+
     const res = await fetch(`${state.settings.backendUrl}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -228,6 +315,7 @@ async function sendQuestion(questionText) {
         provider: state.settings.provider,
         api_key: state.settings.apiKey || null,
         chat_history: state.chatHistory,
+        transcript,
       }),
     });
     const data = await res.json();

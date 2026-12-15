@@ -170,14 +170,15 @@ class YouTubeRAGService:
         provider: ProviderType = "openai",
         api_key: str | None = None,
         force_refresh: bool = False,
+        transcript: str | None = None,
     ) -> IndexedVideo:
-        """Fetch transcript, split into chunks, embed, and store in FAISS."""
+        """Fetch (or use provided) transcript, split into chunks, embed, and store in FAISS."""
         cache_key = (video_id, provider)
         if not force_refresh and cache_key in self._cache:
             return self._cache[cache_key]
 
-        transcript = fetch_youtube_transcript(video_id)
-        chunks = self._splitter.create_documents([transcript])
+        resolved_transcript = transcript.strip() if transcript and transcript.strip() else fetch_youtube_transcript(video_id)
+        chunks = self._splitter.create_documents([resolved_transcript])
         embeddings = build_embeddings(provider, api_key=api_key)
         vector_store = FAISS.from_documents(chunks, embeddings)
 
@@ -186,7 +187,7 @@ class YouTubeRAGService:
             provider=provider,
             vector_store=vector_store,
             chunk_count=len(chunks),
-            transcript_length=len(transcript),
+            transcript_length=len(resolved_transcript),
         )
         self._cache[cache_key] = indexed
         return indexed
@@ -199,9 +200,15 @@ class YouTubeRAGService:
         api_key: str | None = None,
         chat_history: list[dict[str, str]] | None = None,
         top_k: int = 4,
+        transcript: str | None = None,
     ) -> tuple[str, list[str], IndexedVideo]:
         """Run the LCEL RAG chain for a user question about a YouTube video."""
-        indexed = self.index_video(video_id=video_id, provider=provider, api_key=api_key)
+        indexed = self.index_video(
+            video_id=video_id,
+            provider=provider,
+            api_key=api_key,
+            transcript=transcript,
+        )
         retriever = indexed.vector_store.as_retriever(search_type="similarity", search_kwargs={"k": top_k})
         llm = build_chat_model(provider, api_key=api_key)
 

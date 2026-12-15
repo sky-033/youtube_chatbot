@@ -46,6 +46,7 @@ class IndexRequest(BaseModel):
     provider: ProviderType | None = None
     api_key: str | None = None
     force_refresh: bool = False
+    transcript: str | None = None
 
 
 class IndexResponse(BaseModel):
@@ -66,6 +67,7 @@ class ChatRequest(BaseModel):
     provider: ProviderType | None = None
     api_key: str | None = None
     chat_history: list[ChatTurn] = Field(default_factory=list)
+    transcript: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -109,6 +111,7 @@ def index_video(payload: IndexRequest) -> IndexResponse:
             provider=provider,
             api_key=payload.api_key,
             force_refresh=payload.force_refresh,
+            transcript=payload.transcript,
         )
     except ConfigurationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -137,6 +140,7 @@ def chat_with_video(payload: ChatRequest) -> ChatResponse:
             provider=provider,
             api_key=payload.api_key,
             chat_history=history,
+            transcript=payload.transcript,
         )
     except ConfigurationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

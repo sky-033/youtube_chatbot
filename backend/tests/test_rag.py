@@ -110,3 +110,25 @@ def test_chat_endpoint_success() -> None:
         assert data["answer"] == "It uses FAISS as the vector store."
         assert data["provider"] == "gemini"
         assert len(data["sources"]) >= 1
+
+
+def test_index_with_client_supplied_transcript() -> None:
+    main.rag_service = YouTubeRAGService()
+    client = TestClient(main.app)
+    fake_embeddings = FakeEmbeddings(size=32)
+
+    with (
+        patch("rag_pipeline.fetch_youtube_transcript", side_effect=AssertionError("Should not fetch from YouTube")),
+        patch("rag_pipeline.build_embeddings", return_value=fake_embeddings),
+    ):
+        res = client.post(
+            "/index",
+            json={
+                "video_id": "Qqe4thU-os8",
+                "provider": "gemini",
+                "api_key": "AIza-test",
+                "transcript": SAMPLE_TRANSCRIPT,
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["chunk_count"] >= 1

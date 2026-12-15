@@ -3,7 +3,7 @@
   "name": "YouTube RAG Chatbot",
   "version": "1.0.0",
   "description": "Chat with any YouTube video using LangChain RAG (OpenAI & Google Gemini) in a Chrome Side Panel.",
-  "permissions": ["sidePanel", "tabs", "storage"],
+  "permissions": ["sidePanel", "tabs", "storage", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "http://127.0.0.1:8000/*",
