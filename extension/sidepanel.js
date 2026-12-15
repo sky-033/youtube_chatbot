@@ -244,6 +244,17 @@ async function fetchTranscriptFromYouTubeTab(videoId) {
         return null;
       }
 
+      function decodeEntities(str) {
+        return str
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+          .replace(/&#x([0-9a-fA-F]+);/g, (_m, h) => String.fromCharCode(parseInt(h, 16)));
+      }
+
       async function parseTimedText(url) {
         const res = await fetch(url, { credentials: "include" });
         const raw = await res.text();
@@ -260,10 +271,9 @@ async function fetchTranscriptFromYouTubeTab(videoId) {
           return parts.join(" ").trim() || null;
         }
 
-        const doc = new DOMParser().parseFromString(raw, "text/xml");
-        const nodes = Array.from(doc.querySelectorAll("text"));
-        const text = nodes
-          .map((n) => (n.textContent || "").replace(/\s+/g, " ").trim())
+        const matches = Array.from(raw.matchAll(/<(?:text|p)\b[^>]*>([\s\S]*?)<\/(?:text|p)>/g));
+        const text = matches
+          .map((m) => decodeEntities(m[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim())
           .filter(Boolean)
           .join(" ");
         return text || null;
@@ -313,7 +323,7 @@ async function fetchTranscriptFromYouTubeTab(videoId) {
               const chosen = enManual || enAny || tracks[0];
               if (chosen?.baseUrl) {
                 const jsonUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
-                const text = (await parseTimedText(chosen.baseUrl)) || (await parseTimedText(jsonUrl));
+                const text = (await parseTimedText(jsonUrl)) || (await parseTimedText(chosen.baseUrl));
                 if (text) return { transcript: text };
               }
             }
