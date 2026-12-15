@@ -277,36 +277,52 @@ async function fetchTranscriptFromYouTubeTab(videoId) {
           if (domText) return { transcript: domText };
         }
 
-        // 2. Try captionTracks from movie_player or page HTML
-        let tracks = null;
-        const player = document.getElementById("movie_player");
-        const playerResponse = player && typeof player.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
-        if (playerResponse?.videoDetails?.videoId === targetVideoId) {
-          tracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
-        }
-
-        if (!tracks || !tracks.length) {
+        // 2. Fetch captionTracks via Innertube ANDROID player API (returns timedtext URLs without pot-token gating)
+        let apiKey = window.ytcfg?.get?.("INNERTUBE_API_KEY") || null;
+        if (!apiKey) {
           const html = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(targetVideoId)}`, {
             credentials: "include",
           }).then((r) => r.text());
-          tracks = extractJsonArrayAfterKey(html, '"captionTracks":');
+          const keyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+          apiKey = keyMatch ? keyMatch[1] : null;
         }
 
-        if (tracks && tracks.length) {
-          const enManual = tracks.find((t) => t.languageCode?.startsWith("en") && t.kind !== "asr");
-          const enAny = tracks.find((t) => t.languageCode?.startsWith("en"));
-          const chosen = enManual || enAny || tracks[0];
-          if (chosen?.baseUrl) {
-            const jsonUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
-            const text = (await parseTimedText(jsonUrl)) || (await parseTimedText(chosen.baseUrl));
-            if (text) return { transcript: text };
+        if (apiKey) {
+          const playerRes = await fetch(
+            `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                context: {
+                  client: {
+                    clientName: "ANDROID",
+                    clientVersion: "20.10.38",
+                  },
+                },
+                videoId: targetVideoId,
+              }),
+            }
+          );
+          if (playerRes.ok) {
+            const playerJson = await playerRes.json();
+            const tracks = playerJson?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+            if (tracks.length > 0) {
+              const enManual = tracks.find((t) => t.languageCode?.startsWith("en") && t.kind !== "asr");
+              const enAny = tracks.find((t) => t.languageCode?.startsWith("en"));
+              const chosen = enManual || enAny || tracks[0];
+              if (chosen?.baseUrl) {
+                const jsonUrl = chosen.baseUrl.includes("fmt=") ? chosen.baseUrl : `${chosen.baseUrl}&fmt=json3`;
+                const text = (await parseTimedText(chosen.baseUrl)) || (await parseTimedText(jsonUrl));
+                if (text) return { transcript: text };
+              }
+            }
           }
         }
 
         // 3. Fallback: YouTube's internal get_transcript endpoint
         const appData = document.querySelector("ytd-app")?.data || window.ytInitialData;
         const params = findTranscriptParams(appData);
-        const apiKey = window.ytcfg?.get?.("INNERTUBE_API_KEY");
         const context = window.ytcfg?.get?.("INNERTUBE_CONTEXT");
         if (params && apiKey && context) {
           const trRes = await fetch(`https://www.youtube.com/youtubei/v1/get_transcript?key=${encodeURIComponent(apiKey)}`, {
